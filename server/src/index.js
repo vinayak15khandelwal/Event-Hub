@@ -12,6 +12,7 @@ import Seat from "./models/Seat.js";
 import Booking from "./models/Booking.js";
 import Ticket from "./models/Ticket.js";
 import Announcement from "./models/Announcement.js";
+import Otp from "./models/Otp.js";
 
 const PORT = process.env.PORT || 5000;
 
@@ -29,7 +30,7 @@ initSocket(server);
 // cluster, fresh local Mongo, fresh test database).
 const ensureCollectionsExist = () =>
   Promise.all(
-    [User, Event, Seat, Booking, Ticket, Announcement].map((model) => model.init())
+    [User, Event, Seat, Booking, Ticket, Announcement, Otp].map((model) => model.init())
   );
 
 const start = async () => {

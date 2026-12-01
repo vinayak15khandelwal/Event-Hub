@@ -32,6 +32,13 @@ const userSchema = new mongoose.Schema(
       required: [true, "Role is required"],
       default: "attendee",
     },
+    // Existing accounts (created before OTP existed, and seeded demo users)
+    // have no stored value and read back as verified through this default.
+    // Registration with OTP enabled explicitly sets false until the code is confirmed.
+    isEmailVerified: {
+      type: Boolean,
+      default: true,
+    },
   },
   { timestamps: true }
 );

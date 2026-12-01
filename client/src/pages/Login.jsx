@@ -21,6 +21,7 @@ const Login = () => {
     const result = await login(form);
     setSubmitting(false);
     if (result.success) navigate("/");
+    else if (result.otpRequired) navigate("/verify-otp");
   };
 
   return (

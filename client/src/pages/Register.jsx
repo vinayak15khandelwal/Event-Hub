@@ -26,6 +26,7 @@ const Register = () => {
     const result = await register(form);
     setSubmitting(false);
     if (result.success) navigate("/");
+    else if (result.otpRequired) navigate("/verify-otp");
   };
 
   return (

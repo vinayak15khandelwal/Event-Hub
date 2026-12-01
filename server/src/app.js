@@ -13,6 +13,12 @@ import checkinRoutes from "./routes/checkinRoutes.js";
 
 const app = express();
 
+// On Render the app is behind one proxy hop; without this every request looks
+// like it comes from the proxy's IP and per-IP rate limiting can't tell clients apart.
+if (process.env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
+}
+
 // --- Core middleware ---
 app.use(
   cors({

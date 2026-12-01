@@ -230,31 +230,70 @@ graph TB
 
 **Request flow for a booking**: Client holds a seat (`POST /seats/:id/hold`) → atomic single-document update → Socket.io broadcasts to the event's room → Client submits checkout (`POST /bookings`) → one MongoDB transaction updates Seat + creates Booking + creates Ticket(s) + increments `Event.ticketsSold` → signed QR token generated per ticket → Confirmation page renders it.
 
-## Deployment (Render + Vercel)
+## Deployment
 
-Both cookie settings (`secure`/`sameSite` toggled by `NODE_ENV`) and CORS origins (`CLIENT_URL` env var) were already built environment-aware back in Day 2 — no code changes were needed for cross-origin production hosting, only environment variables.
+| Layer | Platform | URL |
+|---|---|---|
+| Frontend | Vercel | https://event-hub-pi-fawn.vercel.app |
+| Backend API | Render | https://event-hub-hro6.onrender.com |
+| Health check | Render | https://event-hub-hro6.onrender.com/api/health |
+| Database | MongoDB Atlas | connected through `MONGO_URI` |
 
-**One requirement worth knowing**: the booking and cancellation flows use real MongoDB transactions (Day 5/8), which require a replica set. MongoDB Atlas — including the free M0 tier — is always provisioned as a replica set, so this is satisfied automatically if you're using Atlas. A self-hosted standalone `mongod` would **not** support these flows.
+### Frontend — Vercel
+- **Root directory**: `client`
+- **Build command**: `npm run build`
+- **Output directory**: `dist`
+- `client/vercel.json` rewrites every path to `/index.html`, so client-side routes (e.g. `/events/:id`) work on refresh and direct links.
 
-### 1. Backend on Render
-1. Push this repo to GitHub if you haven't already.
-2. On [render.com](https://render.com), **New → Web Service**, connect the repo.
-3. **Root Directory**: `server`
-4. **Build Command**: `npm install`
-5. **Start Command**: `npm start`
-6. Add environment variables (same names as `server/.env.example`): `MONGO_URI` (your Atlas connection string), `JWT_SECRET`, `JWT_EXPIRES_IN`, `QR_SECRET`, `CLIENT_URL` (your Vercel URL — add this *after* step 2 below, since you'll need that URL first), `NODE_ENV=production`.
-7. Deploy. Note the resulting URL (e.g. `https://eventhub-api.onrender.com`).
+| Variable | Value |
+|---|---|
+| `VITE_API_URL` | `https://event-hub-hro6.onrender.com/api` |
+| `VITE_SOCKET_URL` | `https://event-hub-hro6.onrender.com` |
 
-### 2. Frontend on Vercel
-1. On [vercel.com](https://vercel.com), **New Project**, import the repo.
-2. **Root Directory**: `client`
-3. Build command and output directory are auto-detected (Vite).
-4. Add environment variables: `VITE_API_URL=https://<your-render-url>/api`, `VITE_SOCKET_URL=https://<your-render-url>`.
-5. Deploy. `vercel.json` in this repo already handles the SPA rewrite (`/*` → `/index.html`) so client-side routes like `/events/:id` don't 404 on refresh.
-6. Go back to Render and set `CLIENT_URL` to this Vercel URL, then redeploy the backend so CORS/cookies/Socket.io accept requests from it.
+`VITE_*` variables are inlined at build time — after changing one, redeploy the project (saving alone does not rebuild).
 
-### 3. Verify
-Visit the Vercel URL, register an account, and confirm the health check succeeds (Network tab: `GET /api/health` → 200). Then run through the demo script below.
+### Backend — Render
+- **Root directory**: `server`
+- **Build command**: `npm install`
+- **Start command**: `npm start`
+- **Health check path**: `/api/health`
+- `PORT` is provided by Render automatically.
+
+| Variable | Purpose |
+|---|---|
+| `NODE_ENV` | `production` (enables `secure`/`sameSite=none` cookies and `trust proxy`) |
+| `MONGO_URI` | MongoDB Atlas connection string |
+| `JWT_SECRET`, `JWT_EXPIRES_IN` | session token signing and lifetime |
+| `QR_SECRET` | signing key for ticket QR tokens |
+| `CLIENT_URL` | exact Vercel URL, no trailing slash: `https://event-hub-pi-fawn.vercel.app` |
+| `OTP_ENABLED` | `true` to require email OTP on registration and login (`false` skips it) |
+| `OTP_SECRET` | key used to HMAC stored OTP hashes (falls back to `JWT_SECRET` if unset) |
+| `OTP_TTL_MINUTES` | code lifetime — default `5` |
+| `OTP_RESEND_COOLDOWN_SECONDS` | wait between resends — default `60` |
+| `OTP_MAX_ATTEMPTS` | wrong guesses allowed per code — default `5` |
+| `OTP_MAX_SENDS_PER_HOUR` | codes per account per hour — default `5` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | SMTP server (`SMTP_SECURE=true` only for port 465) |
+| `SMTP_USER`, `SMTP_PASS` | SMTP credentials |
+| `MAIL_FROM` | sender, e.g. `EventHub <no-reply@yourdomain.com>` |
+
+Variables are set in the Render dashboard (**Environment**) for the backend and the Vercel dashboard (**Settings → Environment Variables**) for the frontend. Never commit them; `server/.env.example` lists the names with placeholders only.
+
+Some hosts block outbound SMTP on standard ports on free plans. If OTP emails don't arrive from Render, try the provider's alternate port (commonly `2525`) or confirm the host's outbound SMTP policy. Without SMTP configured, the server returns `503` for OTP sends in production rather than silently skipping them.
+
+Seeded demo accounts use non-deliverable `@demo.eventhub.dev` addresses, so log in with them only when `OTP_ENABLED=false`.
+
+### How the frontend and backend communicate
+- The browser calls the Render API at `VITE_API_URL` with credentials (`withCredentials: true`); real-time seat, announcement and check-in updates use Socket.io at `VITE_SOCKET_URL`.
+- **CORS**: the API allows only the origin in `CLIENT_URL`, with credentials. Socket.io uses the same origin setting.
+- **Cookies**: the JWT is an httpOnly cookie. In production it is `secure` with `sameSite=none`, because the frontend and API are on different sites. Browsers that block third-party cookies (e.g. Safari) can drop it; serving both under one parent domain avoids that.
+- **Proxy**: Render terminates TLS in front of the app, so production sets `trust proxy` to `1`. Per-IP rate limits on the auth endpoints depend on this to see real client IPs.
+- **MongoDB Atlas**: network access must allow Render's outbound addresses (`0.0.0.0/0` on the free plan). Atlas is a replica set, which the booking and cancellation transactions require.
+
+### Deploying updates
+1. Commit and push to the GitHub repository's deployed branch.
+2. Vercel and Render rebuild and redeploy from the push.
+3. If you changed environment variables, update them in the relevant dashboard first (Vercel needs a redeploy to pick up `VITE_*` changes).
+4. Check `GET /api/health` returns 200, then log in on the Vercel URL.
 
 ## Seeding Demo Data
 
